@@ -143,6 +143,7 @@ export function createRefineCommand(): Command {
     .option('--no-keep-best', 'Use last iteration as final post')
     .option('--min-improvement <n>', 'Minimum score improvement to reset patience', '0')
     .option('--patience <n>', 'Stop after N non-improving iterations (0 disables)', '0')
+    .option('--re-judge', 'Re-judge the final draft with the full panel')
     .option('--diff', 'Write unified diffs between iterations')
     .option('--diff-context <n>', 'Unified diff context lines', '3')
     .option('-o, --output <dir>', 'Output directory', DEFAULT_OUTPUT_DIR)
@@ -265,6 +266,7 @@ export function createRefineCommand(): Command {
           keepBest,
           minImprovement,
           patience,
+          reJudgeFinal: Boolean(options.reJudge),
           onIteration: (iteration: FlywheelIteration) => {
             const improvement = iteration.averageScore - lastScore;
             const improvementStr =

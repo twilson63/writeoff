@@ -163,6 +163,8 @@ export interface FlywheelOptions {
   minImprovement?: number;
   /** Stop after this many non-improving iterations (0 disables) */
   patience?: number;
+  /** If true, re-judge the final selected draft with the full panel before output */
+  reJudgeFinal?: boolean;
   /** Callback invoked after each iteration */
   onIteration?: (iteration: FlywheelIteration) => void;
 }
@@ -184,6 +186,7 @@ export async function runFlywheel(options: FlywheelOptions): Promise<FlywheelSes
     keepBest = false,
     minImprovement = 0,
     patience = 0,
+    reJudgeFinal = false,
     onIteration,
   } = options;
 
@@ -249,14 +252,51 @@ export async function runFlywheel(options: FlywheelOptions): Promise<FlywheelSes
     }
   }
 
-  const lastIteration = iterations[iterations.length - 1];
-
   // Fallback: if we never set bestIteration (e.g., empty judgments), use last.
   if (iterations.length > 0 && bestIteration === 0) {
-    bestIteration = lastIteration.iteration;
-    bestScore = lastIteration.averageScore;
+    const lastIter = iterations[iterations.length - 1];
+    bestIteration = lastIter.iteration;
+    bestScore = lastIter.averageScore;
   }
 
+  // Pre-re-judge selection: pick the draft to re-judge based on current policy.
+  const preReJudgeChosen =
+    keepBest && bestIteration > 0
+      ? iterations.find((it) => it.iteration === bestIteration) ?? iterations[iterations.length - 1]
+      : iterations[iterations.length - 1];
+
+  // Optional: re-judge the selected draft with full panel
+  if (reJudgeFinal && preReJudgeChosen) {
+    const finalPostResult: WriterResult = {
+      modelId: writerModel.modelId,
+      friendlyName: writerModel.friendlyName,
+      content: preReJudgeChosen.post.content,
+      generatedAt: new Date(),
+    };
+
+    const reJudged = await judgePostWithMultipleJudges(judgeModels, finalPostResult);
+    const reJudgeScore = computeOverallFromJudgments(reJudged.judgments);
+
+    // Create a final re-judge iteration for the record
+    const reJudgeIteration: FlywheelIteration = {
+      iteration: iterations.length + 1,
+      post: finalPostResult,
+      judgments: reJudged.judgments,
+      judgeFailures: reJudged.failures,
+      averageScore: reJudgeScore,
+    };
+    iterations.push(reJudgeIteration);
+
+    // Update best tracking to reflect re-judge
+    if (reJudgeScore > bestScore) {
+      bestScore = reJudgeScore;
+      bestIteration = reJudgeIteration.iteration;
+    }
+  }
+
+  // Recompute final selection after optional re-judge so finalPost/finalScore
+  // reflect the up-to-date bestIteration and iterations list.
+  const lastIteration = iterations[iterations.length - 1];
   const chosenIteration =
     keepBest && bestIteration > 0
       ? iterations.find((it) => it.iteration === bestIteration) ?? lastIteration
